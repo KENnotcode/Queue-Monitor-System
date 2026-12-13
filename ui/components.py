@@ -109,9 +109,6 @@ class DisplayBoard(ctk.CTkFrame):
         self._snapshot: QueueSnapshot | None = None
         self._render_state: tuple[Any, ...] | None = None
         self._background_size: tuple[int, int] | None = None
-        self._queue_page = 0
-        self._queue_page_capacity = 0
-        self._last_queue_rotation = datetime.now()
         self._clock_after: str | None = None
         self._date_item: int | None = None
         self._clock_item: int | None = None
@@ -137,9 +134,6 @@ class DisplayBoard(ctk.CTkFrame):
         if render_state == self._render_state:
             self._snapshot = snapshot
             return
-        if self._snapshot is None or self._snapshot.waiting != snapshot.waiting:
-            self._queue_page = 0
-            self._last_queue_rotation = datetime.now()
         self._snapshot = snapshot
         self._render_state = render_state
         self._render()
@@ -256,18 +250,30 @@ class DisplayBoard(ctk.CTkFrame):
             color=colors["gold"],
             tags=("content",),
         )
-        self._text(
-            width / 2,
-            card_top + (card_bottom - card_top) * DISPLAY_LAYOUT["current_id_y"],
-            ", ".join(active.customer_ids or (active.customer_id,))
-            if active
-            else "—",
-            font_size("current_id"),
-            bold=True,
-            color=colors["gold"],
-            width=max(20, content_width - 32),
-            tags=("content",),
+        current_customer_ids = (
+            active.customer_ids or (active.customer_id,) if active else ()
         )
+        if len(current_customer_ids) > 1:
+            self._draw_current_group(
+                current_customer_ids,
+                width / 2,
+                card_top,
+                card_bottom - card_top,
+                content_width,
+                scale,
+            )
+        else:
+            self._text(
+                width / 2,
+                card_top
+                + (card_bottom - card_top) * DISPLAY_LAYOUT["current_id_y"],
+                current_customer_ids[0] if current_customer_ids else "—",
+                font_size("current_id"),
+                bold=True,
+                color=colors["gold"],
+                width=max(20, content_width - 32),
+                tags=("content",),
+            )
         instruction = (
             f"Please proceed to STALL {active.stall_id}"
             if active
@@ -287,6 +293,98 @@ class DisplayBoard(ctk.CTkFrame):
         self._draw_recent(snapshot, content_left, content_width, height, scale)
         self._draw_waiting_queue(snapshot, content_left, content_width, height, scale)
         self._draw_footer(width, height, scale)
+
+    def _draw_current_group(
+        self,
+        customer_ids: tuple[str, ...],
+        center_x: float,
+        card_top: float,
+        card_height: float,
+        content_width: float,
+        scale: float,
+    ) -> None:
+        chip_gap = max(4, int(DISPLAY_LAYOUT["current_group_gap"] * scale))
+        chip_width = max(
+            50, int(DISPLAY_LAYOUT["current_group_chip_width"] * scale)
+        )
+        more_width = max(
+            52, int(DISPLAY_LAYOUT["current_group_more_width"] * scale)
+        )
+        slot_width = max(chip_width, more_width)
+        horizontal_padding = max(8, int(16 * scale))
+        columns = max(
+            1,
+            min(
+                DISPLAY_LAYOUT["current_group_max_columns"],
+                int(
+                    (content_width - 2 * horizontal_padding + chip_gap)
+                    / (slot_width + chip_gap)
+                ),
+            ),
+        )
+        max_rows = DISPLAY_LAYOUT["current_group_max_rows"]
+        capacity = columns * max_rows
+        has_more = len(customer_ids) > capacity
+        visible_ids = customer_ids[: capacity - 1] if has_more else customer_ids
+        items = [(customer_id, False) for customer_id in visible_ids]
+        if has_more:
+            items.append((f"+{len(customer_ids) - len(visible_ids)} more", True))
+
+        chip_height = max(
+            20, int(DISPLAY_LAYOUT["current_group_chip_height"] * scale)
+        )
+        row_count = (len(items) + columns - 1) // columns
+        center_y = card_top + card_height * DISPLAY_LAYOUT["current_group_center_y"]
+        for row_index in range(row_count):
+            row_items = items[row_index * columns : (row_index + 1) * columns]
+            row_widths = [
+                more_width if is_more else chip_width for _, is_more in row_items
+            ]
+            total_width = sum(row_widths) + chip_gap * (len(row_widths) - 1)
+            item_left = center_x - total_width / 2
+            row_y = center_y + (
+                row_index - (row_count - 1) / 2
+            ) * (chip_height + chip_gap)
+            for (label, is_more), item_width in zip(row_items, row_widths):
+                self._rounded_rectangle(
+                    item_left,
+                    row_y - chip_height / 2,
+                    item_left + item_width,
+                    row_y + chip_height / 2,
+                    radius=max(4, int(chip_height / 2)),
+                    fill=(
+                        DISPLAY_COLORS["gold"]
+                        if is_more
+                        else DISPLAY_COLORS["queue_chip"]
+                    ),
+                    outline="",
+                    line_width=0,
+                    tags=("content", "current-group"),
+                )
+                self._text(
+                    item_left + item_width / 2,
+                    row_y,
+                    label,
+                    max(
+                        8,
+                        int(
+                            DISPLAY_FONT_SIZES[
+                                "current_group_more"
+                                if is_more
+                                else "current_group_id"
+                            ]
+                            * scale
+                        ),
+                    ),
+                    bold=True,
+                    color=(
+                        DISPLAY_COLORS["queue"]
+                        if is_more
+                        else DISPLAY_COLORS["white"]
+                    ),
+                    tags=("content", "current-group"),
+                )
+                item_left += item_width + chip_gap
 
     def _draw_stats(
         self,
@@ -448,126 +546,94 @@ class DisplayBoard(ctk.CTkFrame):
             line_width=0,
             tags=("content",),
         )
-        title_font = max(8, int(DISPLAY_FONT_SIZES["queue_title"] * scale))
-        title_y = top + queue_height * DISPLAY_LAYOUT["queue_title_y"]
         self._text(
-            left + max(10, int(20 * scale)),
-            title_y,
-            "WAITING QUEUE",
-            title_font,
+            left + content_width / 2,
+            top + queue_height * DISPLAY_LAYOUT["queue_total_y"],
+            f"TOTAL IN LINE: {len(snapshot.waiting)}",
+            max(10, int(DISPLAY_FONT_SIZES["queue_total"] * scale)),
             bold=True,
             color=DISPLAY_COLORS["gold"],
-            anchor="w",
+            width=max(20, content_width - 24),
             tags=("content",),
         )
-
-        chip_gap = max(4, int(DISPLAY_LAYOUT["queue_chip_gap"] * scale))
-        target_chip_width = max(
-            58, int(DISPLAY_LAYOUT["queue_chip_width"] * scale)
+        waiting_ids = [record.customer_id for record in snapshot.waiting]
+        chip_gap = max(3, int(DISPLAY_LAYOUT["queue_chip_gap"] * scale))
+        chip_width = max(40, int(DISPLAY_LAYOUT["queue_chip_width"] * scale))
+        more_width = max(48, int(DISPLAY_LAYOUT["queue_more_width"] * scale))
+        slot_width = max(chip_width, more_width)
+        horizontal_padding = int(
+            DISPLAY_LAYOUT["queue_horizontal_padding"] * scale
         )
-        chip_columns = max(
+        row_capacity = max(
             1,
-            int((content_width + chip_gap) / (target_chip_width + chip_gap)),
-        )
-        chip_width = min(
-            target_chip_width,
-            (content_width - chip_gap * (chip_columns - 1)) / chip_columns,
-        )
-        row_y_positions = DISPLAY_LAYOUT["queue_row_y"]
-        chip_height = max(
-            14,
-            min(
-                int(DISPLAY_LAYOUT["queue_chip_height"] * scale),
-                int(queue_height * 0.29),
+            int(
+                (content_width - 2 * horizontal_padding + chip_gap)
+                / (slot_width + chip_gap)
             ),
         )
-        if queue_height < 64:
-            row_y_positions = (0.62,)
-            chip_height = max(
-                14,
-                min(
-                    int(DISPLAY_LAYOUT["queue_chip_height"] * scale),
-                    int(queue_height * 0.42),
-                ),
-            )
-        page_capacity = max(1, chip_columns * len(row_y_positions) - 1)
-        waiting_ids = [record.customer_id for record in snapshot.waiting]
-        self._queue_page = 0 if not waiting_ids else self._queue_page
-        if not waiting_ids:
-            self._text(
-                left + content_width / 2,
-                top + queue_height * 0.62,
-                "No customers waiting",
-                max(8, int(DISPLAY_FONT_SIZES["queue_ids"] * scale)),
-                bold=True,
-                color=DISPLAY_COLORS["white"],
-                width=max(20, content_width - 24),
-                tags=("content",),
-            )
-            self._queue_page_capacity = chip_columns * len(row_y_positions)
-            return
+        max_slots = row_capacity * 2
+        has_more = len(waiting_ids) > max_slots
+        visible_ids = waiting_ids[: max_slots - 1] if has_more else waiting_ids
+        items = [(customer_id, False) for customer_id in visible_ids]
+        if has_more:
+            items.append((f"+{len(waiting_ids) - len(visible_ids)} more", True))
 
-        page_count = max(
-            1,
-            (len(waiting_ids) + page_capacity - 1) // page_capacity,
+        chip_height = max(
+            16, int(DISPLAY_LAYOUT["queue_chip_height"] * scale)
         )
-        self._queue_page %= page_count
-        self._queue_page_capacity = page_capacity
-        start = self._queue_page * page_capacity
-        page_ids = waiting_ids[start : start + page_capacity]
-        remaining_count = len(waiting_ids) - start - len(page_ids)
-        if remaining_count:
-            page_ids.append(f"+{remaining_count} more")
-
-        if page_count > 1:
-            self._text(
-                left + content_width - max(10, int(20 * scale)),
-                title_y,
-                f"{self._queue_page + 1}/{page_count}",
-                title_font,
-                bold=True,
-                color=DISPLAY_COLORS["white"],
-                anchor="e",
-                tags=("content",),
-            )
-
-        for index, customer_id in enumerate(page_ids):
-            row_index = index // chip_columns
-            column_index = index % chip_columns
-            row_item_count = min(
-                chip_columns,
-                len(page_ids) - row_index * chip_columns,
-            )
-            row_width = row_item_count * chip_width + (row_item_count - 1) * chip_gap
-            row_start = left + (content_width - row_width) / 2
-            chip_left = row_start + column_index * (chip_width + chip_gap)
-            chip_center_y = (
-                top + queue_height * row_y_positions[row_index]
-            )
-            is_more = customer_id.startswith("+") and customer_id.endswith(" more")
-            fill = DISPLAY_COLORS["gold"] if is_more else DISPLAY_COLORS["panel"]
-            text_color = DISPLAY_COLORS["queue"] if is_more else DISPLAY_COLORS["white"]
-            self._rounded_rectangle(
-                chip_left,
-                chip_center_y - chip_height / 2,
-                chip_left + chip_width,
-                chip_center_y + chip_height / 2,
-                radius=max(3, int(5 * scale)),
-                fill=fill,
-                outline="",
-                line_width=0,
-                tags=("content",),
-            )
-            self._text(
-                chip_left + chip_width / 2,
-                chip_center_y,
-                customer_id,
-                max(8, int(DISPLAY_FONT_SIZES["queue_ids"] * scale)),
-                bold=True,
-                color=text_color,
-                width=max(20, chip_width - 8),
-                tags=("content",),
-            )
+        rows = (items[:row_capacity], items[row_capacity:])
+        row_positions = (
+            DISPLAY_LAYOUT["queue_first_row_y"],
+            DISPLAY_LAYOUT["queue_second_row_y"],
+        )
+        for row_index, row_items in enumerate(rows):
+            if not row_items:
+                continue
+            widths = [
+                more_width if is_more else chip_width
+                for _, is_more in row_items
+            ]
+            row_width = sum(widths) + chip_gap * (len(widths) - 1)
+            item_left = left + (content_width - row_width) / 2
+            center_y = top + queue_height * row_positions[row_index]
+            for (label, is_more), item_width in zip(row_items, widths):
+                self._rounded_rectangle(
+                    item_left,
+                    center_y - chip_height / 2,
+                    item_left + item_width,
+                    center_y + chip_height / 2,
+                    radius=max(4, int(chip_height / 2)),
+                    fill=(
+                        DISPLAY_COLORS["gold"]
+                        if is_more
+                        else DISPLAY_COLORS["queue_chip"]
+                    ),
+                    outline="",
+                    line_width=0,
+                    tags=("content",),
+                )
+                self._text(
+                    item_left + item_width / 2,
+                    center_y,
+                    label,
+                    max(
+                        8,
+                        int(
+                            DISPLAY_FONT_SIZES[
+                                "queue_more" if is_more else "queue_id"
+                            ]
+                            * scale
+                        ),
+                    ),
+                    bold=True,
+                    color=(
+                        DISPLAY_COLORS["queue"]
+                        if is_more
+                        else DISPLAY_COLORS["white"]
+                    ),
+                    tags=("content",),
+                )
+                item_left += item_width + chip_gap
 
     def _draw_footer(self, width: int, height: int, scale: float) -> None:
         y = height * DISPLAY_LAYOUT["footer_y"]
@@ -615,16 +681,6 @@ class DisplayBoard(ctk.CTkFrame):
         if not self.winfo_exists():
             return
         self._update_clock_text()
-        now = datetime.now()
-        if (
-            self._snapshot is not None
-            and len(self._snapshot.waiting) > self._queue_page_capacity
-            and (now - self._last_queue_rotation).total_seconds()
-            >= DISPLAY_LAYOUT["queue_page_interval_seconds"]
-        ):
-            self._queue_page += 1
-            self._last_queue_rotation = now
-            self._render()
         self._clock_after = self.after(1_000, self._tick_clock)
 
     def _average_wait_minutes(self, snapshot: QueueSnapshot) -> int | None:

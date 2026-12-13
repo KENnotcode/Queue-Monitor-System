@@ -1,6 +1,6 @@
 # Queue Monitoring System
 
-A two-window desktop queue manager for Windows, macOS, and Linux. The admin panel and display board run in one process by default and share a local SQLite database. The client board features a service-center header, a large current-customer panel, live queue summaries, recent calls, a paginated waiting queue, and a clock. It can also run separately and polls the same database every 500 ms. Customer names are not collected, so the display uses generated customer IDs.
+A two-window desktop queue manager for Windows, macOS, and Linux. The admin panel and display board run in one process by default and share a local SQLite database. The client board features a service-center header, a large current-customer panel, live queue summaries, recent calls, waiting customer IDs with a total-in-line count, and a clock. When the queue is too long to fit, it shows the visible IDs followed by a `+N more` indicator. It can also run separately and polls the same database every 500 ms. Customer names are not collected, so the display uses generated customer IDs.
 
 ## Project structure
 

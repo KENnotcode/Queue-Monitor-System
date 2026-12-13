@@ -436,7 +436,15 @@ class AdminWindow:
             )
         )
         if waiting_changed:
-            self.waiting_count_label.configure(text=str(len(snapshot.waiting)))
+            count_text = str(len(snapshot.waiting))
+            self.waiting_count_label.configure(
+                text=count_text,
+                width=max(
+                    UI_SIZES["waiting_count_size"],
+                    len(count_text) * UI_SIZES["waiting_count_digit_width"]
+                    + UI_SIZES["waiting_count_horizontal_padding"],
+                ),
+            )
             self._render_waiting(snapshot)
         if stalls_changed:
             serving_count = sum(
@@ -617,15 +625,30 @@ class AdminWindow:
                     pady=3,
                 )
                 status_label.grid(row=0, column=1, sticky="e")
-                customer_label = ctk.CTkLabel(
+                queue_frame = ctk.CTkScrollableFrame(
                     row,
-                    text="—",
-                    font=(FONT_FAMILY, UI_SIZES["stall_customer_font"], "bold"),
-                    anchor="w",
-                    wraplength=UI_SIZES["stall_group_wrap"],
+                    fg_color="transparent",
+                    corner_radius=0,
                 )
-                customer_label.grid(
+                queue_frame.grid(
                     row=1, column=0, sticky="ew", padx=12, pady=(4, 0)
+                )
+                for column in range(UI_SIZES["stall_queue_columns"]):
+                    queue_frame.grid_columnconfigure(
+                        column, weight=1, uniform=f"stall-{record.stall_id}-queue"
+                    )
+                empty_queue_label = ctk.CTkLabel(
+                    queue_frame,
+                    text="—",
+                    text_color=COLORS["idle_tile_text"],
+                    font=(FONT_FAMILY, UI_SIZES["stall_queue_font"], "bold"),
+                    anchor="w",
+                )
+                empty_queue_label.grid(
+                    row=0,
+                    column=0,
+                    columnspan=UI_SIZES["stall_queue_columns"],
+                    sticky="w",
                 )
                 clear_button = ctk.CTkButton(
                     row,
@@ -639,7 +662,7 @@ class AdminWindow:
                     command=lambda stall_id=record.stall_id: self._select_and_clear(stall_id),
                 )
                 clear_button.grid(row=2, column=0, sticky="w", padx=8, pady=(0, 8))
-                for widget in (stall_label, status_label, customer_label):
+                for widget in (stall_label, status_label, queue_frame, empty_queue_label):
                     widget.bind(
                         "<Button-1>",
                         lambda _event, stall_id=record.stall_id: self._select_stall(stall_id),
@@ -647,7 +670,9 @@ class AdminWindow:
                 widgets = {
                     "row": row,
                     "status": status_label,
-                    "customer": customer_label,
+                    "queue": queue_frame,
+                    "queue_empty": empty_queue_label,
+                    "queue_items": [],
                     "clear": clear_button,
                 }
                 self.stall_tile_widgets[record.stall_id] = widgets
@@ -664,17 +689,45 @@ class AdminWindow:
                 text_color=COLORS["serving_text"] if is_serving else COLORS["idle_text"],
                 fg_color=COLORS["serving_background"] if is_serving else COLORS["idle"],
             )
-            widgets["customer"].configure(
-                text=", ".join(customer_ids) if customer_ids else "—",
-                text_color=COLORS["text"] if is_serving else COLORS["idle_tile_text"],
-                font=(
-                    FONT_FAMILY,
-                    UI_SIZES["stall_customer_font"]
-                    if len(customer_ids) < 3
-                    else UI_SIZES["stall_group_font"],
-                    "bold",
-                ),
-            )
+            queue_items = widgets["queue_items"]
+            queue_columns = UI_SIZES["stall_queue_columns"]
+            for _ in range(len(queue_items), len(customer_ids)):
+                customer_label = ctk.CTkLabel(
+                    widgets["queue"],
+                    text="",
+                    text_color=COLORS["text"],
+                    font=(FONT_FAMILY, UI_SIZES["stall_queue_font"], "bold"),
+                    anchor="w",
+                )
+                customer_label.bind(
+                    "<Button-1>",
+                    lambda _event, stall_id=record.stall_id: self._select_stall(stall_id),
+                )
+                queue_items.append(customer_label)
+            for item_index, customer_id in enumerate(customer_ids):
+                customer_label = queue_items[item_index]
+                customer_label.configure(
+                    text=customer_id,
+                    text_color=COLORS["text"],
+                )
+                customer_label.grid(
+                    row=item_index // queue_columns,
+                    column=item_index % queue_columns,
+                    sticky="w",
+                    padx=(0, UI_SIZES["stall_queue_column_padding"]),
+                    pady=UI_SIZES["stall_queue_row_padding"],
+                )
+            for customer_label in queue_items[len(customer_ids):]:
+                customer_label.grid_remove()
+            if customer_ids:
+                widgets["queue_empty"].grid_remove()
+            else:
+                widgets["queue_empty"].grid(
+                    row=0,
+                    column=0,
+                    columnspan=queue_columns,
+                    sticky="w",
+                )
             widgets["clear"].configure(
                 text="Clear" if is_serving else "Ready",
                 text_color=COLORS["primary"] if is_serving else COLORS["muted"],
